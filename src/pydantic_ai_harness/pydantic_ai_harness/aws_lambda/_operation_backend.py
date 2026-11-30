@@ -21,7 +21,7 @@ from pydantic_ai.exceptions import UserError
 from pydantic_ai.toolsets import ToolsetTool
 
 from .._retry_after import MINIMUM_RETRY_AFTER_CAP, MODEL_OPERATION_IDS
-from ._bridge import ENGINE_NAME, current_bridge
+from ._bridge import ENGINE_NAME, current_bridge, current_step_attempt
 
 TOOL_CONFIG_KEY = 'aws_lambda'
 # Derived rather than listed so a new SDK `StepConfig` field is accepted, not rejected as unknown.
@@ -91,6 +91,9 @@ class AWSLambdaOperationBackend(JournalCallableOperationBackend[StepConfig | Non
         config: AWSLambdaOperationConfig,
     ) -> None:
         super().__init__(agent_name=agent_name, default_model_id=default_model_id, config=config)
+
+    def execution_attempt(self) -> int:
+        return current_step_attempt()
 
     async def execute(
         self,

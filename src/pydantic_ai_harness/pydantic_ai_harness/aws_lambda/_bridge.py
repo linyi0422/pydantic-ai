@@ -271,10 +271,10 @@ async def _wait_within_budget(awaitable: Awaitable[object], loop: asyncio.Abstra
 
 _agent_loop = _AgentLoop()
 
-_in_step_body: contextvars.ContextVar[bool] = contextvars.ContextVar(
-    'pydantic_ai_harness.aws_lambda.in_step_body', default=False
+_step_attempt: contextvars.ContextVar[int | None] = contextvars.ContextVar(
+    'pydantic_ai_harness.aws_lambda.step_attempt', default=None
 )
-"""Set in the context a step's operation runs under, so a nested step can be detected.
+"""The active SDK step attempt, or `None` outside a step body.
 
 A step body blocks the handler thread inside `context.step(...)`, so a step requested from within
 another step's operation could never be serviced. Concurrent *sibling* steps are fine: they queue,
@@ -418,7 +418,7 @@ class StepBridge:
 
     async def _submit(self, request: Callable[[Callable[[bool, Any], None]], _Request]) -> Any:
         """Queue a request for the handler thread and wait for its reply."""
-        if _in_step_body.get():
+        if _step_attempt.get() is not None:
             raise UserError(
                 f'A durable step was requested from inside another {ENGINE_NAME} durable step. Lambda '
                 'durable steps cannot be nested, and the handler thread is blocked servicing the outer '
@@ -558,13 +558,13 @@ def _schedule(loop: asyncio.AbstractEventLoop, what: str, callback: Callable[[],
 
 
 def _run_step_body(
-    loop: asyncio.AbstractEventLoop, name: str, operation: Callable[[], Awaitable[T]], _step_context: object
+    loop: asyncio.AbstractEventLoop, name: str, operation: Callable[[], Awaitable[T]], sdk_context: object
 ) -> T:
     # Runs on the handler thread, inside `context.step(...)`. Hand the real work back to
     # the agent loop and block until it finishes.
     result: Future[T] = Future()
     step_context = contextvars.copy_context()
-    step_context.run(_in_step_body.set, True)
+    step_context.run(_step_attempt.set, getattr(sdk_context, 'attempt', 1))
 
     _schedule(
         loop,
@@ -644,6 +644,10 @@ _active_bridge: contextvars.ContextVar[StepBridge | None] = contextvars.ContextV
     'pydantic_ai_harness.aws_lambda.active_bridge', default=None
 )
 _active_run = threading.Lock()
+
+
+def current_step_attempt() -> int:
+    return _step_attempt.get() or 1
 
 
 def current_bridge() -> StepBridge | None:
